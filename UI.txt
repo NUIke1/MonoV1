@@ -435,7 +435,7 @@ Main.Size = UDim2.fromOffset(340, 270)
 Main.BackgroundColor3 = C.panel
 Main.BackgroundTransparency = 0.35
 Main.BorderSizePixel = 0
-Main.ClipsDescendants = false
+Main.ClipsDescendants = true
 Main.Visible = false
 Main.Active = true
 Main.ZIndex = 10
@@ -537,23 +537,55 @@ local NAV_W = 168
 local NAV_ITEM_H = 30
 local NAV_GAP = 4
 
-local Sidebar = Instance.new("ScrollingFrame")
-Sidebar.Name = "SideNav"
-Sidebar.Position = UDim2.fromOffset(12, 30)
-Sidebar.Size = UDim2.new(0, NAV_W, 1, -80)
-Sidebar.BackgroundTransparency = 1
-Sidebar.BorderSizePixel = 0
-Sidebar.ScrollBarThickness = 2
-Sidebar.ScrollBarImageColor3 = C.divider
-Sidebar.CanvasSize = UDim2.fromOffset(0, 14 * (NAV_ITEM_H + NAV_GAP))
-Sidebar.ScrollingEnabled = true
-Sidebar.Parent = MainContent
+-- 左侧独立侧边导航栏：挂在 Root 下，与 Main 同级（不嵌进 DB UI）
+local NavSide = Instance.new("Frame")
+NavSide.Name = "NavSide"
+NavSide.AnchorPoint = Vector2.new(0, 0)
+NavSide.Position = UDim2.new(0, 0, 0.5, 0)
+NavSide.Size = UDim2.new(0, NAV_W, 0, 0)
+NavSide.BackgroundColor3 = C.panel
+NavSide.BackgroundTransparency = 0.35
+NavSide.BorderSizePixel = 0
+NavSide.ClipsDescendants = true
+NavSide.Visible = false
+NavSide.ZIndex = 9
+NavSide.Parent = Root
+addCorner(NavSide, 18)
+makeAnimatedStroke(NavSide, 2)
+
+local NavTitle = Instance.new("TextLabel")
+NavTitle.Name = "NavTitle"
+NavTitle.Position = UDim2.fromOffset(14, 10)
+NavTitle.Size = UDim2.new(1, -28, 0, 20)
+NavTitle.BackgroundTransparency = 1
+NavTitle.Text = "DB UI"
+NavTitle.TextColor3 = C.text
+NavTitle.TextSize = 14
+NavTitle.Font = NOTIFY_FONT
+NavTitle.TextXAlignment = Enum.TextXAlignment.Left
+NavTitle.ZIndex = 10
+NavTitle.Parent = NavSide
+
+local NavBtnList = Instance.new("Frame")
+NavBtnList.Name = "NavBtnList"
+NavBtnList.Position = UDim2.fromOffset(8, 36)
+NavBtnList.Size = UDim2.new(1, -16, 1, -44)
+NavBtnList.BackgroundTransparency = 1
+NavBtnList.BorderSizePixel = 0
+NavBtnList.ZIndex = 10
+NavBtnList.Parent = NavSide
+
+local NavListLayout = Instance.new("UIListLayout")
+NavListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+NavListLayout.Padding = UDim.new(0, 4)
+NavListLayout.Parent = NavBtnList
 
 local Content = Instance.new("Frame")
 Content.Name = "NavContent"
-Content.Position = UDim2.fromOffset(12 + NAV_W + 10, 30)
-Content.Size = UDim2.new(1, -(12 + NAV_W + 10) - 10, 1, -38)
+Content.Position = UDim2.fromOffset(10, 28)
+Content.Size = UDim2.new(1, -20, 1, -36)
 Content.BackgroundTransparency = 1
+Content.ClipsDescendants = true
 Content.Parent = MainContent
 
 local rows = Instance.new("ScrollingFrame")
@@ -566,6 +598,7 @@ rows.ScrollBarImageColor3 = C.divider
 rows.CanvasSize = UDim2.fromOffset(0, 0)
 rows.AutomaticCanvasSize = Enum.AutomaticSize.Y
 rows.ScrollingEnabled = true
+rows.ClipsDescendants = true
 rows.Parent = Content
 
 local rowsLayout = Instance.new("UIListLayout")
@@ -1048,64 +1081,38 @@ for _, t in ipairs(TABS) do
     tabPanes[t.key] = pane
 end
 
--- 配置项作为第 7 个导航条目（不放进 TABS，避免重复生成滑动标签按钮）
-local cfgTabKey = "__cfg__"
-local cfgPane = buildTabPane("__cfg__")
-tabPanes[cfgTabKey] = cfgPane
+-- 侧边栏：6 个导航按钮（对话/角色卡/技能/设置/状态/日志）
+local navBtnByKey = {}
+for i, t in ipairs(TABS) do
+    local btn = Instance.new("TextButton")
+    btn.Name = "NavBtn_" .. t.key
+    btn.Size = UDim2.new(1, 0, 0, NAV_ITEM_H)
+    btn.BackgroundColor3 = C.btn
+    btn.BackgroundTransparency = 1
+    btn.BorderSizePixel = 0
+    btn.Text = t.title
+    btn.TextColor3 = C.dim
+    btn.TextSize = 13
+    btn.Font = UI_FONT
+    btn.AutoButtonColor = false
+    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.ZIndex = 11
+    btn.Parent = NavBtnList
+    addCorner(btn, 10)
 
-do
-    local holder = Instance.new("TextButton")
-    holder.Name = "CfgNavHolder"
-    holder.Visible = false
-    holder.Size = UDim2.fromOffset(0, 0)
-    holder.BackgroundTransparency = 1
-    holder.BorderSizePixel = 0
-    holder.Text = ""
-    holder.Parent = Sidebar
-    tabButtons[cfgTabKey] = holder
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.Parent = btn
+
+    btn.Activated:Connect(function()
+        selectTab(t.key)
+    end)
+    tabButtons[t.key] = btn
+    navBtnByKey[t.key] = btn
 end
 
--- 侧边栏：改由配置模块的条目承担导航
-
-local cfgDetailUpdate = nil
 local savedConfigs = {}
 local selectedConfig = nil
-do
-    local detail = Instance.new("TextLabel")
-    detail.Name = "CfgDetail"
-    detail.Position = UDim2.fromOffset(12, 8)
-    detail.Size = UDim2.new(1, -24, 1, -16)
-    detail.BackgroundTransparency = 1
-    detail.TextColor3 = C.text
-    detail.TextSize = 12
-    detail.Font = UI_FONT
-    detail.TextXAlignment = Enum.TextXAlignment.Left
-    detail.TextYAlignment = Enum.TextYAlignment.Top
-    detail.TextWrapped = true
-    detail.Text = "还没有配置"
-    detail.Parent = cfgPane
-
-    local function cfgName(i)
-        local c = savedConfigs[i]
-        return c and tostring(c.name or ("配置" .. i)) or ("配置" .. tostring(i))
-    end
-
-    cfgDetailUpdate = function()
-        if not selectedConfig or not savedConfigs[selectedConfig] then
-            detail.Text = "还没有配置\n点左侧「保存配置」新建一个。"
-            return
-        end
-        local names = {}
-        for i = 1, #savedConfigs do
-            names[#names + 1] = tostring(i) .. ". " .. cfgName(i)
-        end
-        detail.Text = "当前配置: " .. cfgName(selectedConfig)
-            .. "\n配置总数: " .. #savedConfigs
-            .. "\n\n全部配置:\n" .. table.concat(names, "\n")
-    end
-    cfgDetailUpdate()
-end
-
 local function animateSidebar()
     for i, t in ipairs(TABS) do
         local btn = tabButtons[t.key]
@@ -1606,7 +1613,6 @@ refreshConfigList = function()
             selectedConfig = i
             refreshConfigList()
             selectTab(cfgTabKey)
-            if cfgDetailUpdate then cfgDetailUpdate() end
         end)
 
         box.FocusLost:Connect(function()
@@ -1622,7 +1628,6 @@ refreshConfigList = function()
         row.Parent = CfgList
         cfgRowRefs[i] = {label = label, box = box, pick = pick, row = row}
     end
-    if cfgDetailUpdate then cfgDetailUpdate() end
 end
 
 local function selectedCfg()
@@ -1679,7 +1684,7 @@ makeCfgButton("修改名称", -40, function()
 end)
 
 
-CfgPanel.Parent = Sidebar
+CfgPanel.Parent = tabPanes["set"] or NavSide
 
 
 local cfgHint = Instance.new("TextLabel")
@@ -1694,7 +1699,7 @@ cfgHint.Font = UI_FONT
 cfgHint.TextXAlignment = Enum.TextXAlignment.Left
 cfgHint.Parent = CfgPanel
 
-CfgPanel.Name = "CfgSideBar"
+CfgPanel.Name = "CfgPanelInSet"
 CfgPanel.Position = UDim2.fromOffset(0, 0)
 CfgPanel.AnchorPoint = Vector2.new(0, 0)
 CfgPanel.Size = UDim2.new(1, 0, 1, 0)
@@ -1736,6 +1741,11 @@ local function updateLayout()
     Main.Size = UDim2.fromOffset(w, h)
     Main.Position = UDim2.new(0.5, 0, 0.5, 0)
     updateSideControls()
+
+    -- 左侧独立导航栏：固定宽，高与 Main 对齐，贴在 Main 左边
+    NavSide.Size = UDim2.new(0, NAV_W, 0, h)
+    NavSide.Position = UDim2.new(0.5, -(w / 2) - NAV_W - 10, 0.5, 0)
+
     TopInfoLayer.Position = UDim2.new(0.5, 0, 0.5, -h / 2 - 28)
 end
 updateLayout()
@@ -1794,6 +1804,8 @@ openMain = function()
     tw.Completed:Connect(function()
         if not expanded then return end
         Main.Visible = true
+        NavSide.Visible = true
+        NavSide.AnchorPoint = Vector2.new(0, 0.5)
         Island.Visible = false
         animateSidebar()
         selectTab(currentTab)
@@ -1818,6 +1830,7 @@ closeMain = function()
 
     task.delay(0.25, function()
         Main.Visible = false
+        NavSide.Visible = false
         Island.Visible = true
         Island.AnchorPoint = Vector2.new(0.5, 0.5)
         Island.Position = Main.Position
