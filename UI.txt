@@ -1657,53 +1657,9 @@ makeCfgButton("修改名称", -40, function()
     ref.box:CaptureFocus()
 end)
 
-local cfgOpen = false
-CfgToggle.Activated:Connect(function()
-    cfgOpen = not cfgOpen
-    CfgToggle.Text = cfgOpen and "▲" or "▼"
-    TweenService:Create(CfgPanel, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-        {Size = UDim2.fromOffset(CFG_W, cfgOpen and CFG_OPEN_H or 24)}):Play()
-end)
-
-do
-    local dragging = false
-    local dragInput = nil
-    local dragStart = nil
-    local startPos = nil
-    CfgHeader.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch
-            or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = true
-            dragInput = input
-            dragStart = input.Position
-            startPos = CfgPanel.Position
-        end
-    end)
-    connect(UIS.InputChanged, function(input)
-        if not dragging or input ~= dragInput then return end
-        local delta
-        if input.UserInputType == Enum.UserInputType.Touch then
-            delta = input.Position - dragStart
-        elseif input.UserInputType == Enum.UserInputType.MouseMovement then
-            local cur = UIS:GetMouseLocation()
-            delta = Vector3.new(cur.X - dragStart.X, cur.Y - dragStart.Y, 0)
-        else
-            return
-        end
-        CfgPanel.Position = UDim2.new(
-            startPos.X.Scale, startPos.X.Offset + delta.X,
-            startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        cfgHome = CfgPanel.Position
-    end)
-    connect(UIS.InputEnded, function(input)
-        if input == dragInput then
-            dragging = false
-            dragInput = nil
-        end
-    end)
-end
 
 CfgPanel.Parent = tabPanes["cfg"]
+
 
 local cfgHint = Instance.new("TextLabel")
 cfgHint.Name = "CfgHint"
@@ -1723,7 +1679,8 @@ CfgPanel.Size = UDim2.new(1, 0, 1, 0)
 CfgPanel.BackgroundTransparency = 1
 CfgPanel.Active = false
 CfgPanel.Visible = true
-CfgPanel.ClipsDescendants = false
+CfgPanel.ClipsDescendants = true
+CfgPanel.ZIndex = 1
 do
     local hdr = CfgPanel:FindFirstChild("CfgHeader")
     if hdr then hdr.Visible = false end
@@ -1792,10 +1749,6 @@ openMain = function()
     TweenService:Create(ColorPanel, TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
         {Position = UDim2.new(1, -10, 1, -10)}):Play()
 
-    CfgPanel.Visible = true
-    CfgPanel.Position = UDim2.new(0, -(CFG_W + 40), cfgHome.Y.Scale, cfgHome.Y.Offset)
-    TweenService:Create(CfgPanel, TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-        {Position = cfgHome}):Play()
 
     Main.Visible = false
     Island.Visible = true
@@ -1838,9 +1791,6 @@ closeMain = function()
         {Position = UDim2.new(1, -10, 1, 40)}):Play()
     task.delay(0.4, function() ColorPanel.Visible = false end)
 
-    TweenService:Create(CfgPanel, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-        {Position = UDim2.new(0, -(CFG_W + 40), cfgHome.Y.Scale, cfgHome.Y.Offset)}):Play()
-    task.delay(0.4, function() CfgPanel.Visible = false end)
 
     TweenService:Create(BlurFX, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = 0}):Play()
 
