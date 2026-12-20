@@ -533,7 +533,7 @@ BrandLabel.Font = NOTIFY_FONT
 BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
 BrandLabel.Parent = MainContent
 
-local NAV_W = 92
+local NAV_W = 168
 local NAV_ITEM_H = 30
 local NAV_GAP = 4
 
@@ -551,8 +551,8 @@ Sidebar.Parent = MainContent
 
 local Content = Instance.new("Frame")
 Content.Name = "NavContent"
-Content.Position = UDim2.fromOffset(12 + NAV_W + 14, 30)
-Content.Size = UDim2.new(1, -(12 + NAV_W + 14) - 10, 1, -38)
+Content.Position = UDim2.fromOffset(12 + NAV_W + 10, 30)
+Content.Size = UDim2.new(1, -(12 + NAV_W + 10) - 10, 1, -38)
 Content.BackgroundTransparency = 1
 Content.Parent = MainContent
 
@@ -628,7 +628,6 @@ end
 local accentFills = {}
 local refreshSearchDots = nil
 local cfgRowRefs = {}
-local selectedConfig = nil
 -- ==================== 左上角已开功能堆叠（顶到最上面，无泛光） ====================
 local FUNC_ITEM_H = 40
 local FUNC_TOP = 4
@@ -1007,7 +1006,6 @@ local TABS = {
     { key = "chat",  title = "对话" },
     { key = "card",  title = "角色卡" },
     { key = "skill", title = "技能" },
-    { key = "cfg",   title = "配置" },
     { key = "set",   title = "设置" },
     { key = "stat",  title = "状态" },
     { key = "log",   title = "日志" },
@@ -1050,41 +1048,62 @@ for _, t in ipairs(TABS) do
     tabPanes[t.key] = pane
 end
 
--- 侧边栏标签按钮
-for i, t in ipairs(TABS) do
-    local btn = Instance.new("TextButton")
-    btn.Name = "Nav_" .. t.key
-    btn.Size = UDim2.new(1, 0, 0, NAV_ITEM_H)
-    btn.Position = UDim2.fromOffset(0, (i - 1) * (NAV_ITEM_H + NAV_GAP))
-    btn.BackgroundColor3 = C.btn
-    btn.BackgroundTransparency = 1
-    btn.BorderSizePixel = 0
-    btn.Text = t.title
-    btn.TextColor3 = C.dim
-    btn.TextSize = 13
-    btn.Font = UI_FONT
-    btn.AutoButtonColor = false
-    btn.TextTransparency = 1
-    btn.Parent = Sidebar
-    addCorner(btn, 12)
-    btn.LayoutOrder = i
-    btn.Activated:Connect(function()
-        selectTab(t.key)
-    end)
-    tabButtons[t.key] = btn
+-- 配置项作为第 7 个导航条目（不放进 TABS，避免重复生成滑动标签按钮）
+local cfgTabKey = "__cfg__"
+local cfgPane = buildTabPane("__cfg__")
+tabPanes[cfgTabKey] = cfgPane
 
-    local mk = Instance.new("Frame")
-    mk.Name = "NavMark_" .. t.key
-    mk.AnchorPoint = Vector2.new(0, 0.5)
-    mk.Position = UDim2.new(0, 0, 0.5, 0)
-    mk.Size = UDim2.fromOffset(3, 16)
-    mk.BackgroundColor3 = accent
-    mk.BackgroundTransparency = 1
-    mk.BorderSizePixel = 0
-    mk.Parent = btn
-    addCorner(mk, 999)
-    navMarkers = navMarkers or {}
-    navMarkers[t.key] = mk
+do
+    local holder = Instance.new("TextButton")
+    holder.Name = "CfgNavHolder"
+    holder.Visible = false
+    holder.Size = UDim2.fromOffset(0, 0)
+    holder.BackgroundTransparency = 1
+    holder.BorderSizePixel = 0
+    holder.Text = ""
+    holder.Parent = Sidebar
+    tabButtons[cfgTabKey] = holder
+end
+
+-- 侧边栏：改由配置模块的条目承担导航
+
+local cfgDetailUpdate = nil
+local savedConfigs = {}
+local selectedConfig = nil
+do
+    local detail = Instance.new("TextLabel")
+    detail.Name = "CfgDetail"
+    detail.Position = UDim2.fromOffset(12, 8)
+    detail.Size = UDim2.new(1, -24, 1, -16)
+    detail.BackgroundTransparency = 1
+    detail.TextColor3 = C.text
+    detail.TextSize = 12
+    detail.Font = UI_FONT
+    detail.TextXAlignment = Enum.TextXAlignment.Left
+    detail.TextYAlignment = Enum.TextYAlignment.Top
+    detail.TextWrapped = true
+    detail.Text = "还没有配置"
+    detail.Parent = cfgPane
+
+    local function cfgName(i)
+        local c = savedConfigs[i]
+        return c and tostring(c.name or ("配置" .. i)) or ("配置" .. tostring(i))
+    end
+
+    cfgDetailUpdate = function()
+        if not selectedConfig or not savedConfigs[selectedConfig] then
+            detail.Text = "还没有配置\n点左侧「保存配置」新建一个。"
+            return
+        end
+        local names = {}
+        for i = 1, #savedConfigs do
+            names[#names + 1] = tostring(i) .. ". " .. cfgName(i)
+        end
+        detail.Text = "当前配置: " .. cfgName(selectedConfig)
+            .. "\n配置总数: " .. #savedConfigs
+            .. "\n\n全部配置:\n" .. table.concat(names, "\n")
+    end
+    cfgDetailUpdate()
 end
 
 local function animateSidebar()
@@ -1359,7 +1378,6 @@ ColorPanel.Parent = Root
 
 -- ==================== 配置系统（圆角，带变色边框，更透明，三角方向修正） ====================
 local CONFIG_FILE = "DB_UI_Configs.json"
-local savedConfigs = {}
 local refreshConfigList
 
 local function persistConfigs()
@@ -1587,6 +1605,8 @@ refreshConfigList = function()
         pick.Activated:Connect(function()
             selectedConfig = i
             refreshConfigList()
+            selectTab(cfgTabKey)
+            if cfgDetailUpdate then cfgDetailUpdate() end
         end)
 
         box.FocusLost:Connect(function()
@@ -1602,6 +1622,7 @@ refreshConfigList = function()
         row.Parent = CfgList
         cfgRowRefs[i] = {label = label, box = box, pick = pick, row = row}
     end
+    if cfgDetailUpdate then cfgDetailUpdate() end
 end
 
 local function selectedCfg()
@@ -1658,7 +1679,7 @@ makeCfgButton("修改名称", -40, function()
 end)
 
 
-CfgPanel.Parent = tabPanes["cfg"]
+CfgPanel.Parent = Sidebar
 
 
 local cfgHint = Instance.new("TextLabel")
@@ -1673,6 +1694,7 @@ cfgHint.Font = UI_FONT
 cfgHint.TextXAlignment = Enum.TextXAlignment.Left
 cfgHint.Parent = CfgPanel
 
+CfgPanel.Name = "CfgSideBar"
 CfgPanel.Position = UDim2.fromOffset(0, 0)
 CfgPanel.AnchorPoint = Vector2.new(0, 0)
 CfgPanel.Size = UDim2.new(1, 0, 1, 0)
