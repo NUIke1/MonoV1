@@ -1,3 +1,8 @@
+-- ============================================================
+--  MonoAI V1  (重写版)
+--  UI: DB UI 六标签 (对话/角色卡/技能/设置/状态/日志)
+--  结构: 常量/状态 -> 配置日志 -> 远程快照 -> 技能 -> 工具 -> UI 与发送
+-- ============================================================
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,8 +15,6 @@ local BALANCE_URL = API_BASE .. "/user/balance"
 local CONFIG_FILE = "MonoAI_config.json"
 local SKILL_DIR = "MonoAI_skills"
 local DEFAULT_KEY = ""
-local YLWUI_URL = "https://raw.githubusercontent.com/NUIke1/MonoV1/main/ylwUi.lua"
-local WINDUI_URL = YLWUI_URL
 
 local unpackFn = table.unpack or unpack
 
@@ -39,7 +42,6 @@ local State = {
     panelTransparency = 0.1,
     skills = {},
 }
-
 local function newConv(title)
     return {
         id = tostring(os.time()) .. "_" .. tostring(math.random(1000, 9999)),
@@ -963,98 +965,88 @@ local function downloadSkill(url)
     loadSkills()
     return true, fname, libName
 end
-
+-- ============================================================
+-- UI 库加载 (DB UI / UI.txt)
+-- ============================================================
 local WindUI
+local MonoUI
 
 do
-    local ok, res = pcall(function()
-        local src = game:HttpGet(YLWUI_URL)
-        if type(src) ~= "string" or #src < 1024 then
-            error("ylwUi 内容为空")
-        end
-        local fn = loadstring(src, "ylwUi")
-        if not fn then
-            error("ylwUi 编译失败")
-        end
-        return fn()
-    end)
-    if ok and type(res) == "table" and type(res.CreateWindow) == "function" then
-        WindUI = res
-        warn("[MonoAI] ylwUi 从 GitHub 加载成功")
-    else
-        warn("[MonoAI] ylwUi 远程加载失败: " .. tostring(res))
-    end
-end
+    local src
+    local tried = {}
 
-if not WindUI then
-    local Paths = {
-        "ylwUi.lua",
-        "./ylwUi.lua",
-        "Workspace/ylwUi.lua",
-        "/storage/emulated/0/Delta/Workspace/ylwUi.lua",
-    }
-    local Source
-    for _, p in ipairs(Paths) do
-        local ok, data = pcall(readfile, p)
-        if ok and type(data) == "string" and #data > 1024 then
-            Source = data
-            break
-        end
+    local function tryRead(path)
+        local ok, data = pcall(readfile, path)
+        tried[#tried + 1] = "readfile:" .. path .. "=" .. tostring(ok and type(data) == "string" and (#data .. "B") or "fail")
+        if ok and type(data) == "string" and #data > 1024 then return data end
     end
-    if Source then
-        local LoaderFn = gfn("loadstring") or gfn("load")
-        if LoaderFn then
-            local Chunk = LoaderFn(Source, "ylwUi")
-            if Chunk then
-                local RunOk, lib = pcall(Chunk)
-                if RunOk and type(lib) == "table" and type(lib.CreateWindow) == "function" then
-                    WindUI = lib
-                end
+
+    local function tryHttp(url)
+        local ok, data = pcall(function() return game:HttpGet(url) end)
+        tried[#tried + 1] = "http:" .. url .. "=" .. tostring(ok and type(data) == "string" and (#data .. "B") or "fail")
+        if ok and type(data) == "string" and #data > 1024 then return data end
+    end
+
+    src = src or tryRead("UI.txt")
+    src = src or tryRead("/storage/emulated/0/UI.txt")
+    src = src or tryRead("/storage/emulated/0/Delta/Workspace/UI.txt")
+    src = src or tryRead("Delta/Workspace/UI.txt")
+    src = src or tryHttp("https://gh-proxy.com/https://raw.githubusercontent.com/NUIke1/MonoV1/main/UI.txt")
+    src = src or tryHttp("https://raw.githubusercontent.com/NUIke1/MonoV1/main/UI.txt")
+
+    warn("[MonoAI] UI 加载尝试: " .. table.concat(tried, " | "))
+
+    if src then
+        local fn, cerr = loadstring(src, "DBUI")
+        if not fn then
+            warn("[MonoAI] UI.txt loadstring 语法错误: " .. tostring(cerr))
+        else
+            local okRun, lib = pcall(fn)
+            if okRun and type(lib) == "table" then
+                MonoUI = lib
+                warn("[MonoAI] DBUI 加载成功")
+            else
+                warn("[MonoAI] UI.txt 执行错误: " .. tostring(lib))
             end
         end
     end
 end
 
-if not WindUI then
-    warn("[MonoAI] 没加载到 WindUI，检查网络或 ylwUi.lua")
+if not MonoUI then
+    warn("[MonoAI] DBUI 加载失败，检查 UI.txt")
     return
 end
 
-do
-    local ok, themes = pcall(function()
-        return WindUI:GetThemes()
-    end)
-    local base = ok and type(themes) == "table" and themes["Dark"] or nil
-    if type(base) == "table" then
-        local t = {}
-        for k, v in pairs(base) do
-            t[k] = v
+-- WindUI 兼容 shim
+WindUI = {
+    Notify = function(self, cfg)
+        local ok, toast = pcall(function() return _G.showToast end)
+        if ok and type(toast) == "function" then
+            local msg = ""
+            if type(cfg) == "table" then
+                msg = tostring(cfg.Title or "") .. (cfg.Content and ("  " .. tostring(cfg.Content)) or "")
+            else
+                msg = tostring(cfg or "")
+            end
+            pcall(toast, msg)
         end
-        t.Name = "Mono"
-        t.Accent = Color3.fromHex("#1a1a1a")
-        t.Background = Color3.fromHex("#0a0a0a")
-        t.PanelBackground = Color3.fromHex("#121212")
-        t.PanelBackgroundTransparency = 0.15
-        t.Outline = Color3.fromHex("#2e2e2e")
-        t.Text = Color3.fromHex("#f5f5f5")
-        t.SubText = Color3.fromHex("#8a8a8a")
-        t.Button = Color3.fromHex("#1f1f1f")
-        t.ButtonHover = Color3.fromHex("#262626")
-        pcall(function()
-            WindUI:AddTheme(t)
-        end)
-        pcall(function()
-            WindUI:SetTheme("Mono")
-        end)
-    end
-end
+    end,
+    CreateWindow = function(self, cfg)
+        return {
+            SetSize = function() end,
+            SetBackgroundImage = function() end,
+            SetBackgroundImageTransparency = function() end,
+            SetBackgroundTransparency = function() end,
+            Tab = function() return nil end,
+        }
+    end,
+}
 
 loadConfig()
 installLogHook()
 installNamecallHook()
 scanRemotes()
 loadSkills()
-
 local SYSTEM_PROMPT = [[你是 Roblox 客户端 Luau 脚本助手，跑在注入器 UNC 环境里，宿主是玩家客户端。
 规则：
 1. 中文回答，先给结论。能直接做就直接调用工具做完，再报告结果。
@@ -1133,80 +1125,6 @@ local function buildSystemContent(snapshot)
     parts[#parts + 1] = snapshot
     return table.concat(parts, "\n")
 end
-
-local Window = WindUI:CreateWindow({
-    Title = "Mono AI V1",
-    Icon = "sparkles",
-    Author = "Mono",
-    Folder = "MonoAI",
-    Theme = "Mono",
-    UserTheme = "Mono",
-    Size = UDim2.fromOffset(State.uiW, State.uiH),
-    MinSize = Vector2.new(420, 320),
-    Resizable = true,
-    Transparent = true,
-    Background = "",
-    BackgroundImageTransparency = State.bgTransparency,
-    HideSearchBar = true,
-    ScrollBarEnabled = true,
-    Topbar = {
-        Height = 44,
-        ButtonsType = "Mac",
-    },
-})
-
-if not Window then
-    warn("[MonoAI] 窗口已存在，重启游戏后再运行")
-    return
-end
-
-local ChatTab = Window:Tab({
-    Title = "对话",
-    Icon = "message-square",
-})
-
-local CardTab = Window:Tab({
-    Title = "角色卡",
-    Icon = "id-card",
-})
-
-local SkillTab = Window:Tab({
-    Title = "技能",
-    Icon = "book-open",
-})
-
-local SetTab = Window:Tab({
-    Title = "设置",
-    Icon = "settings",
-})
-
-local StatTab = Window:Tab({
-    Title = "状态",
-    Icon = "activity",
-})
-
-local LogTab = Window:Tab({
-    Title = "日志",
-    Icon = "scroll-text",
-})
-
-local function applyAppearance()
-    pcall(function()
-        Window:SetSize(UDim2.fromOffset(State.uiW, State.uiH))
-    end)
-    pcall(function()
-        Window:SetBackgroundImage(State.bgImage or "")
-    end)
-    pcall(function()
-        Window:SetBackgroundImageTransparency(State.bgTransparency or 0)
-    end)
-    pcall(function()
-        if (State.panelTransparency or 0) > 0 then
-            Window:SetBackgroundTransparency(State.panelTransparency)
-        end
-    end)
-end
-
 local function richEscape(s)
     return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
@@ -1519,7 +1437,6 @@ local function updateHistory(role, content, reasoningContent)
         pcall(UI.reload)
     end
 end
-
 local InstanceCache = {}
 
 local function findInstance(name)
@@ -2426,53 +2343,16 @@ doSend = function(text)
         end
     end)
 end
-
 local setupChatUI = function()
     local okSetup, errSetup = pcall(function()
-        local gui = Instance.new("ScreenGui")
-        gui.Name = "MonoAI_Chat"
-        gui.ResetOnSpawn = false
-        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        gui.IgnoreGuiInset = true
-        local okParent = pcall(function()
-            gui.Parent = CoreGui
-        end)
-        if not okParent or not gui.Parent then
-            local lp = Players.LocalPlayer
-            if lp then
-                local pg = lp:FindFirstChild("PlayerGui")
-                if pg then
-                    gui.Parent = pg
-                end
-            end
-        end
-
+        local tabPane = (MonoUI and MonoUI.Tabs and MonoUI.Tabs["chat"]) or nil
         local root = Instance.new("Frame")
         root.Name = "Root"
         root.BackgroundTransparency = 1
         root.Size = UDim2.new(1, 0, 1, 0)
-        root.Visible = false
+        root.Visible = true
         root.Active = false
-        root.Parent = gui
-
-        local tabPane = nil
-        pcall(function()
-            local tabUI = ChatTab and ChatTab.UIElements
-            if tabUI then
-                tabPane = tabUI.ContainerFrame or tabUI.Frame or tabUI.ScrollFrame or nil
-            end
-        end)
-        if tabPane then
-            root.Size = UDim2.new(1, 0, 1, 0)
-            root.Position = UDim2.new(0, 0, 0, 0)
-            root.Visible = true
-            root.Parent = tabPane
-        end
-
-        if not tabPane then
-            root.Visible = true
-        end
-
+        if tabPane then root.Parent = tabPane end
         local header = Instance.new("Frame")
         header.Name = "MonoChatHeader"
         header.BackgroundTransparency = 1
@@ -2706,7 +2586,7 @@ local setupChatUI = function()
         UI.newBtn = hNew
         UI.delBtn = hDel
         UI.root = root
-        UI.gui = gui
+        UI.gui = root
         UI.reload = reload
         UI.ready = true
         reload()
@@ -2717,405 +2597,290 @@ local setupChatUI = function()
 end
 
 setupChatUI()
+-- ==================== 6 个标签的面板内容（自建，不依赖 WindUI） ====================
 
-CardTab:Paragraph({
-    Title = "角色卡",
-    Desc = "这里写下的内容每次请求都会先发给模型并要求它先执行，再回答你的问题。写什么都可以。",
-})
+do
+    local function makeLabel(pane, text, y, h, size, bold)
+        local l = Instance.new("TextLabel")
+        l.Position = UDim2.fromOffset(12, y or 8)
+        l.Size = UDim2.new(1, -24, 0, h or 24)
+        l.BackgroundTransparency = 1
+        l.Text = text
+        l.TextColor3 = Color3.fromHex("#f5f5f5")
+        l.TextSize = size or 13
+        l.Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.TextYAlignment = Enum.TextYAlignment.Top
+        l.TextWrapped = true
+        l.Parent = pane
+        return l
+    end
 
-local CardInput = CardTab:Input({
-    Title = "角色卡内容",
-    Desc = "多行文本",
-    Type = "Textarea",
-    Placeholder = "写角色设定或固定指令，例：先报出我当前坐标再回答……",
-    Value = State.card,
-    Callback = function(text)
-        State.card = text
-    end,
-})
+    local function makeButton(pane, text, x, y, w, h, color, cb)
+        local b = Instance.new("TextButton")
+        b.Position = UDim2.fromOffset(x or 12, y or 0)
+        b.Size = UDim2.fromOffset(w or 90, h or 28)
+        b.BackgroundColor3 = color or Color3.fromHex("#1f1f1f")
+        b.BorderSizePixel = 0
+        b.Text = text
+        b.TextColor3 = Color3.fromHex("#f5f5f5")
+        b.TextSize = 13
+        b.Font = Enum.Font.GothamBold
+        b.AutoButtonColor = false
+        b.Parent = pane
+        local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 8); c.Parent = b
+        if cb then
+            b.MouseButton1Click:Connect(cb)
+        end
+        return b
+    end
 
-CardTab:Button({
-    Title = "保存角色卡",
-    Icon = "save",
-    Callback = function()
-        saveConfig()
-        WindUI:Notify({ Title = "角色卡", Content = "已保存", Duration = 3 })
-    end,
-})
-
-CardTab:Button({
-    Title = "清空角色卡",
-    Icon = "trash-2",
-    Callback = function()
-        State.card = ""
-        pcall(function()
-            CardInput:Set("")
+    -- ===== 角色卡 =====
+    local cardPane = MonoUI.Tabs and MonoUI.Tabs["card"]
+    if cardPane then
+        makeLabel(cardPane, "角色卡", 8, 24, 14, true)
+        makeLabel(cardPane, "这里写下的内容每次请求都会先发给模型并要求它先执行，再回答你的问题。", 34, 18, 11, false)
+        local cardBox = Instance.new("TextBox")
+        cardBox.Position = UDim2.fromOffset(12, 60)
+        cardBox.Size = UDim2.new(1, -24, 0, 150)
+        cardBox.BackgroundColor3 = Color3.fromHex("#16161a")
+        cardBox.BackgroundTransparency = 0.05
+        cardBox.BorderSizePixel = 0
+        cardBox.Text = State.card or ""
+        cardBox.PlaceholderText = "写角色设定或固定指令，例：先报出我当前坐标再回答……"
+        cardBox.PlaceholderColor3 = Color3.fromHex("#8a8a8a")
+        cardBox.TextColor3 = Color3.fromHex("#f5f5f5")
+        cardBox.TextSize = 13
+        cardBox.Font = Enum.Font.Gotham
+        cardBox.MultiLine = true
+        cardBox.ClearTextOnFocus = false
+        cardBox.TextXAlignment = Enum.TextXAlignment.Left
+        cardBox.TextYAlignment = Enum.TextYAlignment.Top
+        cardBox.Parent = cardPane
+        local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 8); cc.Parent = cardBox
+        local cs = Instance.new("UIStroke"); cs.Color = Color3.fromHex("#2e2e36"); cs.Thickness = 1; cs.Parent = cardBox
+        cardBox:GetPropertyChangedSignal("Text"):Connect(function()
+            State.card = cardBox.Text
         end)
-        saveConfig()
-        WindUI:Notify({ Title = "角色卡", Content = "已清空", Duration = 3 })
-    end,
-})
-
-SkillTab:Paragraph({
-    Title = "技能说明",
-    Desc = "从 GitHub 下载技能文本（SKILL.md / .lua / .txt 都行），会自动存到工作区 MonoAI_skills 目录并注入到系统提示里。也可以直接用浏览器把文件丢到那个目录。",
-})
-
-local SkillUrl = ""
-
-local SkillUrlInput = SkillTab:Input({
-    Title = "GitHub 地址",
-    Desc = "支持 raw 链接或 github.com/.../blob/... 链接",
-    Placeholder = "https://raw.githubusercontent.com/owner/repo/main/SKILL.md",
-    Value = "",
-    Callback = function(text)
-        SkillUrl = text
-    end,
-})
-
-local SkillInfo = SkillTab:Paragraph({
-    Title = "已安装技能",
-    Desc = "未安装",
-})
-
-local function refreshSkillInfo()
-    if #State.skills == 0 then
-        SkillInfo:SetDesc("未安装")
-        return
+        makeButton(cardPane, "保存角色卡", 12, 220, 90, 30, Color3.fromHex("#4d6bfe"), function()
+            State.card = cardBox.Text
+            saveConfig()
+            WindUI:Notify({ Title = "角色卡", Content = "已保存", Duration = 3 })
+        end)
+        makeButton(cardPane, "清空角色卡", 110, 220, 90, 30, Color3.fromHex("#1f1f1f"), function()
+            State.card = ""
+            cardBox.Text = ""
+            saveConfig()
+            WindUI:Notify({ Title = "角色卡", Content = "已清空", Duration = 3 })
+        end)
     end
-    local lines = {}
-    for i, s in ipairs(State.skills) do
-        local lib = s.lib or s.name or "?"
-        local content = tostring(s.content or "")
-        local preview = content:gsub("%s+", " ")
-        if #preview > 120 then
-            preview = string.sub(preview, 1, 120) .. "..."
+
+    -- ===== 技能 =====
+    local skillPane = MonoUI.Tabs and MonoUI.Tabs["skill"]
+    if skillPane then
+        makeLabel(skillPane, "技能", 8, 24, 14, true)
+        makeLabel(skillPane, "从 GitHub 下载技能文本（SKILL.md / .lua / .txt），自动存到工作区 MonoAI_skills 并注入系统提示。", 34, 18, 11, false)
+        local urlBox = Instance.new("TextBox")
+        urlBox.Position = UDim2.fromOffset(12, 60)
+        urlBox.Size = UDim2.new(1, -24, 0, 34)
+        urlBox.BackgroundColor3 = Color3.fromHex("#16161a")
+        urlBox.BackgroundTransparency = 0.05
+        urlBox.BorderSizePixel = 0
+        urlBox.Text = ""
+        urlBox.PlaceholderText = "https://raw.githubusercontent.com/owner/repo/main/SKILL.md"
+        urlBox.PlaceholderColor3 = Color3.fromHex("#8a8a8a")
+        urlBox.TextColor3 = Color3.fromHex("#f5f5f5")
+        urlBox.TextSize = 12
+        urlBox.Font = Enum.Font.Gotham
+        urlBox.ClearTextOnFocus = false
+        urlBox.Parent = skillPane
+        local uc = Instance.new("UICorner"); uc.CornerRadius = UDim.new(0, 8); uc.Parent = urlBox
+        local us = Instance.new("UIStroke"); us.Color = Color3.fromHex("#2e2e36"); us.Thickness = 1; us.Parent = urlBox
+        local skillInfoLbl = makeLabel(skillPane, "", 106, 120, 12, false)
+        local function refreshSkillLbl()
+            if #State.skills == 0 then
+                skillInfoLbl.Text = "已安装技能: 未安装"
+                return
+            end
+            local parts = {}
+            local total = 0
+            for i, s in ipairs(State.skills) do
+                total = total + 1
+                local lib = s.lib or s.name or "?"
+                local content = tostring(s.content or "")
+                local preview = content:gsub("%s+", " ")
+                if #preview > 60 then preview = string.sub(preview, 1, 60) .. "..." end
+                parts[#parts + 1] = string.format("%d. %s | %s | %d 字", total, s.name, lib, #content)
+            end
+            skillInfoLbl.Text = "已安装技能 (" .. #State.skills .. " 个):\n" .. table.concat(parts, "\n")
         end
-        lines[#lines + 1] = string.format("%d. 库名: %s | 名字: %s | %d 字", i, lib, s.name, #content)
-        lines[#lines + 1] = preview
+        refreshSkillLbl()
+        makeButton(skillPane, "下载并安装", 12, 240, 96, 30, Color3.fromHex("#4d6bfe"), function()
+            local url = trim(urlBox.Text or "")
+            if url == "" then
+                WindUI:Notify({ Title = "技能", Content = "先填 GitHub 地址", Duration = 3 })
+                return
+            end
+            local ok, res = downloadSkill(url)
+            if ok then
+                refreshSkillLbl()
+                WindUI:Notify({ Title = "技能", Content = "装好了: " .. tostring(res), Duration = 4 })
+            else
+                WindUI:Notify({ Title = "技能失败", Content = tostring(res), Duration = 5 })
+            end
+        end)
+        makeButton(skillPane, "重新加载", 116, 240, 80, 30, Color3.fromHex("#1f1f1f"), function()
+            loadSkills()
+            refreshSkillLbl()
+            WindUI:Notify({ Title = "技能", Content = "共 " .. #State.skills .. " 个", Duration = 3 })
+        end)
     end
-    SkillInfo:SetDesc(table.concat(lines, "\n"))
+
+    -- ===== 设置 =====
+    local setPane = MonoUI.Tabs and MonoUI.Tabs["set"]
+    if setPane then
+        makeLabel(setPane, "设置", 8, 24, 14, true)
+
+        makeLabel(setPane, "模型", 40, 18, 12, false)
+        local modelBtn = makeButton(setPane, State.model, 12, 60, 180, 28, Color3.fromHex("#1f1f1f"), nil)
+        local modelIdx = 1
+        local modelList = { "deepseek-flash", "deepseek-v4-pro" }
+        for i, m in ipairs(modelList) do if m == State.model then modelIdx = i end end
+        modelBtn.MouseButton1Click:Connect(function()
+            modelIdx = modelIdx % #modelList + 1
+            State.model = modelList[modelIdx]
+            modelBtn.Text = State.model
+            WindUI:Notify({ Title = "模型已切换", Content = State.model, Duration = 3 })
+        end)
+
+        makeLabel(setPane, "思考程度", 96, 18, 12, false)
+        local effortList = { "none", "low", "high", "max" }
+        local effortIdx = 1
+        for i, m in ipairs(effortList) do if m == State.effort then effortIdx = i end end
+        local effortBtn = makeButton(setPane, State.effort, 12, 116, 180, 28, Color3.fromHex("#1f1f1f"), nil)
+        effortBtn.MouseButton1Click:Connect(function()
+            effortIdx = effortIdx % #effortList + 1
+            State.effort = effortList[effortIdx]
+            effortBtn.Text = State.effort
+            WindUI:Notify({ Title = "思考程度", Content = State.effort, Duration = 3 })
+        end)
+
+        makeLabel(setPane, "API Key", 152, 18, 12, false)
+        local keyBox = Instance.new("TextBox")
+        keyBox.Position = UDim2.fromOffset(12, 172)
+        keyBox.Size = UDim2.new(1, -24, 0, 30)
+        keyBox.BackgroundColor3 = Color3.fromHex("#16161a")
+        keyBox.BackgroundTransparency = 0.05
+        keyBox.BorderSizePixel = 0
+        keyBox.Text = State.apiKey or ""
+        keyBox.PlaceholderText = "sk-..."
+        keyBox.PlaceholderColor3 = Color3.fromHex("#8a8a8a")
+        keyBox.TextColor3 = Color3.fromHex("#f5f5f5")
+        keyBox.TextSize = 12
+        keyBox.Font = Enum.Font.Gotham
+        keyBox.ClearTextOnFocus = false
+        keyBox.Parent = setPane
+        local kc = Instance.new("UICorner"); kc.CornerRadius = UDim.new(0, 8); kc.Parent = keyBox
+        local ks = Instance.new("UIStroke"); ks.Color = Color3.fromHex("#2e2e36"); ks.Thickness = 1; ks.Parent = keyBox
+        keyBox:GetPropertyChangedSignal("Text"):Connect(function()
+            State.apiKey = trim(keyBox.Text)
+        end)
+
+        makeLabel(setPane, "显示思考过程", 212, 18, 12, false)
+        local thinkBtn = makeButton(setPane, State.showThinking and "开" or "关", 12, 232, 60, 28, Color3.fromHex("#1f1f1f"), nil)
+        thinkBtn.MouseButton1Click:Connect(function()
+            State.showThinking = not State.showThinking
+            thinkBtn.Text = State.showThinking and "开" or "关"
+        end)
+
+        makeLabel(setPane, "允许 AI 直接操作", 268, 18, 12, false)
+        local toolsBtn = makeButton(setPane, State.toolsOn and "开" or "关", 12, 288, 60, 28, Color3.fromHex("#1f1f1f"), nil)
+        toolsBtn.MouseButton1Click:Connect(function()
+            State.toolsOn = not State.toolsOn
+            toolsBtn.Text = State.toolsOn and "开" or "关"
+            WindUI:Notify({ Title = "工具", Content = State.toolsOn and "已开启" or "已关闭（只给代码）", Duration = 3 })
+        end)
+
+        makeButton(setPane, "保存配置", 12, 330, 90, 30, Color3.fromHex("#4d6bfe"), function()
+            saveConfig()
+            WindUI:Notify({ Title = "已保存", Content = "配置已写入 " .. CONFIG_FILE, Duration = 3 })
+        end)
+        makeButton(setPane, "查询余额", 110, 330, 90, 30, Color3.fromHex("#1f1f1f"), function()
+            fetchBalance()
+            WindUI:Notify({ Title = "余额", Content = State.balance, Duration = 5 })
+        end)
+    end
+
+    -- ===== 状态 =====
+    local statPane = MonoUI.Tabs and MonoUI.Tabs["stat"]
+    if statPane then
+        makeLabel(statPane, "状态", 8, 24, 14, true)
+        local statLbl = makeLabel(statPane, "初始化...", 40, 200, 12, false)
+        local snapLbl = makeLabel(statPane, "", 250, 120, 11, false)
+        makeButton(statPane, "刷新快照", 12, 380, 90, 30, Color3.fromHex("#4d6bfe"), function()
+            local s = buildSnapshot()
+            State.snapshot = s
+            snapLbl.Text = "上下文快照 (" .. #s .. " 字符):\n" .. string.sub(s, 1, 1200)
+            WindUI:Notify({ Title = "快照", Content = "长度 " .. #s .. " 字符", Duration = 3 })
+        end)
+        task.spawn(function()
+            while task.wait(2) do
+                pcall(function()
+                    local list = Players:GetPlayers()
+                    local lines = {}
+                    lines[#lines + 1] = "在线玩家: " .. #list
+                    for i, p in ipairs(list) do
+                        local extra = ""
+                        local ch = p.Character
+                        if ch then
+                            local hum = ch:FindFirstChildOfClass("Humanoid")
+                            if hum then extra = string.format(" HP %.0f", hum.Health) end
+                        end
+                        lines[#lines + 1] = i .. ". " .. p.Name .. extra
+                    end
+                    lines[#lines + 1] = "远程流量: " .. #RemoteLog .. " 条"
+                    lines[#lines + 1] = "日志: " .. #Logs .. " 条"
+                    lines[#lines + 1] = "模型: " .. State.model .. " | 思考: " .. State.effort
+                    lines[#lines + 1] = "余额: " .. State.balance
+                    lines[#lines + 1] = "角色卡: " .. (#trim(State.card) > 0 and (#trim(State.card) .. " 字") or "空")
+                    lines[#lines + 1] = "技能: " .. #State.skills .. " 个"
+                    lines[#lines + 1] = "工具: " .. (State.toolsOn and "开" or "关")
+                    local txt = table.concat(lines, "\n")
+                    if statLbl.Text ~= txt then statLbl.Text = txt end
+                end)
+            end
+        end)
+    end
+
+    -- ===== 日志 =====
+    local logPane = MonoUI.Tabs and MonoUI.Tabs["log"]
+    if logPane then
+        makeLabel(logPane, "日志", 8, 24, 14, true)
+        local logLbl = makeLabel(logPane, "(暂无日志)", 40, 300, 11, false)
+        makeButton(logPane, "复制日志", 12, 380, 90, 30, Color3.fromHex("#1f1f1f"), function()
+            setClipboard(table.concat(Logs, "\n"))
+        end)
+        task.spawn(function()
+            while task.wait(2) do
+                pcall(function()
+                    local tail = {}
+                    for i = math.max(1, #Logs - 19), #Logs do
+                        tail[#tail + 1] = Logs[i]
+                    end
+                    local txt = #tail > 0 and table.concat(tail, "\n") or "(暂无日志)"
+                    if logLbl.Text ~= txt then logLbl.Text = txt end
+                end)
+            end
+        end)
+    end
 end
-
-refreshSkillInfo()
-
-SkillTab:Button({
-    Title = "下载并安装",
-    Icon = "download",
-    Callback = function()
-        local url = trim(SkillUrl or "")
-        if url == "" then
-            WindUI:Notify({ Title = "技能", Content = "先填 GitHub 地址", Duration = 3 })
-            return
-        end
-        local ok, res = downloadSkill(url)
-        if ok then
-            refreshSkillInfo()
-            WindUI:Notify({ Title = "技能", Content = "装好了: " .. tostring(res), Duration = 4 })
-        else
-            WindUI:Notify({ Title = "技能失败", Content = tostring(res), Duration = 5 })
-        end
-    end,
-})
-
-SkillTab:Button({
-    Title = "重新加载技能",
-    Icon = "refresh-cw",
-    Callback = function()
-        loadSkills()
-        refreshSkillInfo()
-        WindUI:Notify({ Title = "技能", Content = "共 " .. #State.skills .. " 个", Duration = 3 })
-    end,
-})
-
-SkillTab:Toggle({
-    Title = "启用技能",
-    Desc = "把技能内容注入系统提示",
-    Value = State.skillsOn,
-    Type = "Toggle",
-    Callback = function(v)
-        State.skillsOn = v
-    end,
-})
-
-SetTab:Dropdown({
-    Title = "模型",
-    Desc = "deepseek-flash = V4.1-Flash，deepseek-v4-pro = V4-Pro",
-    Values = { "deepseek-flash", "deepseek-v4-pro" },
-    Value = State.model,
-    Multi = false,
-    SearchBarEnabled = false,
-    Callback = function(v)
-        State.model = v
-        WindUI:Notify({ Title = "模型已切换", Content = v, Duration = 3 })
-    end,
-})
-
-SetTab:Dropdown({
-    Title = "思考程度",
-    Desc = "none 不思考，low / high / max 逐级加深",
-    Values = { "none", "low", "high", "max" },
-    Value = State.effort,
-    Multi = false,
-    SearchBarEnabled = false,
-    Callback = function(v)
-        State.effort = v
-        WindUI:Notify({ Title = "思考程度", Content = v, Duration = 3 })
-    end,
-})
-
-SetTab:Slider({
-    Title = "最大输出 tokens",
-    Desc = "1K - 128K",
-    Value = { Min = 1024, Max = 131072, Default = 16384 },
-    Step = 1024,
-    IsTextbox = true,
-    Width = 130,
-    Callback = function(v)
-        State.maxTokens = math.floor(tonumber(v) or 16384)
-    end,
-})
-
-SetTab:Slider({
-    Title = "温度",
-    Desc = "只有 none 模式生效",
-    Value = { Min = 0, Max = 2, Default = 0.3 },
-    Step = 0.05,
-    IsTextbox = true,
-    Width = 130,
-    Callback = function(v)
-        State.temperature = tonumber(v) or 0.3
-    end,
-})
-
-SetTab:Toggle({
-    Title = "显示思考过程",
-    Desc = "把 reasoning_content 显示出来",
-    Value = State.showThinking,
-    Type = "Toggle",
-    Callback = function(v)
-        State.showThinking = v
-    end,
-})
-
-SetTab:Toggle({
-    Title = "允许 AI 直接操作",
-    Desc = "开启后 AI 可以调工具直接改客户端（速度、传送、hook、发包）",
-    Value = State.toolsOn,
-    Type = "Toggle",
-    Callback = function(v)
-        State.toolsOn = v
-        WindUI:Notify({ Title = "工具", Content = v and "已开启" or "已关闭（只给代码）", Duration = 3 })
-    end,
-})
-
-SetTab:Input({
-    Title = "API Key",
-    Desc = "DeepSeek 的 key",
-    Value = State.apiKey,
-    Placeholder = "sk-...",
-    Callback = function(text)
-        State.apiKey = trim(text)
-    end,
-})
-
-SetTab:Input({
-    Title = "背景图 URL",
-    Desc = "填 rbxassetid:// 或 https 图片地址",
-    Placeholder = "rbxassetid://... 或 https://...",
-    Value = State.bgImage,
-    Callback = function(text)
-        State.bgImage = trim(text)
-    end,
-})
-
-SetTab:Slider({
-    Title = "背景图透明度",
-    Desc = "0 = 完全清晰，1 = 全透明",
-    Value = { Min = 0, Max = 1, Default = State.bgTransparency },
-    Step = 0.05,
-    IsTextbox = true,
-    Width = 130,
-    Callback = function(v)
-        State.bgTransparency = tonumber(v) or 0
-        applyAppearance()
-    end,
-})
-
-SetTab:Slider({
-    Title = "窗口宽度",
-    Desc = "400 - 1400",
-    Value = { Min = 400, Max = 1400, Default = State.uiW },
-    Step = 10,
-    IsTextbox = true,
-    Width = 110,
-    Callback = function(v)
-        State.uiW = math.floor(tonumber(v) or 640)
-        applyAppearance()
-    end,
-})
-
-SetTab:Slider({
-    Title = "窗口高度",
-    Desc = "320 - 900",
-    Value = { Min = 320, Max = 900, Default = State.uiH },
-    Step = 10,
-    IsTextbox = true,
-    Width = 110,
-    Callback = function(v)
-        State.uiH = math.floor(tonumber(v) or 520)
-        applyAppearance()
-    end,
-})
-
-SetTab:Slider({
-    Title = "面板透明度",
-    Desc = "0 = 不透明，1 = 全透明",
-    Value = { Min = 0, Max = 1, Default = State.panelTransparency },
-    Step = 0.05,
-    IsTextbox = true,
-    Width = 130,
-    Callback = function(v)
-        State.panelTransparency = tonumber(v) or 0
-        applyAppearance()
-    end,
-})
-
-SetTab:Button({
-    Title = "应用外观",
-    Icon = "palette",
-    Callback = function()
-        applyAppearance()
-        WindUI:Notify({ Title = "外观", Content = "已应用", Duration = 3 })
-    end,
-})
-
-SetTab:Button({
-    Title = "保存配置",
-    Desc = "写进 " .. CONFIG_FILE,
-    Icon = "save",
-    Callback = function()
-        saveConfig()
-        WindUI:Notify({ Title = "已保存", Content = "配置已写入 " .. CONFIG_FILE, Duration = 3 })
-    end,
-})
-
-SetTab:Button({
-    Title = "查询余额",
-    Desc = "GET /user/balance",
-    Icon = "wallet",
-    Callback = function()
-        fetchBalance()
-        WindUI:Notify({ Title = "余额", Content = State.balance, Duration = 5 })
-    end,
-})
-
-local StatusPara = StatTab:Paragraph({
-    Title = "实时状态",
-    Desc = "初始化...",
-})
-
-local SnapPara = StatTab:Paragraph({
-    Title = "上下文快照",
-    Desc = "尚未生成",
-})
-
-StatTab:Button({
-    Title = "刷新快照",
-    Desc = "重新采集玩家、脚本、远程、日志",
-    Icon = "refresh-cw",
-    Callback = function()
-        local s = buildSnapshot()
-        State.snapshot = s
-        SnapPara:SetDesc(string.sub(s, 1, 3000))
-        WindUI:Notify({ Title = "快照", Content = "长度 " .. #s .. " 字符", Duration = 3 })
-    end,
-})
-
-StatTab:Button({
-    Title = "复制快照",
-    Icon = "copy",
-    Callback = function()
-        if setClipboard(State.snapshot ~= "" and State.snapshot or buildSnapshot()) then
-            WindUI:Notify({ Title = "已复制", Content = "快照已进剪贴板", Duration = 3 })
-        else
-            WindUI:Notify({ Title = "失败", Content = "执行器没有剪贴板函数", Duration = 3 })
-        end
-    end,
-})
-
-local LogPara = LogTab:Paragraph({
-    Title = "错误日志",
-    Desc = "(暂无日志)",
-})
-
-LogTab:Button({
-    Title = "复制日志",
-    Icon = "copy",
-    Callback = function()
-        setClipboard(table.concat(Logs, "\n"))
-    end,
-})
-
-applyAppearance()
-
-local LastStatusText = ""
-local LastLogText = ""
 
 task.spawn(function()
     fetchBalance()
 end)
 
 task.spawn(function()
-    while true do
-        task.wait(1)
-        pcall(function()
-            local list = Players:GetPlayers()
-            local lines = {}
-            lines[#lines + 1] = "在线玩家: " .. #list
-            for i, p in ipairs(list) do
-                local extra = ""
-                local ch = p.Character
-                if ch then
-                    local hum = ch:FindFirstChildOfClass("Humanoid")
-                    if hum then
-                        extra = string.format(" HP %.0f", hum.Health)
-                    end
-                end
-                lines[#lines + 1] = i .. ". " .. p.Name .. extra
-            end
-            lines[#lines + 1] = "远程流量: " .. #RemoteLog .. " 条"
-            lines[#lines + 1] = "日志: " .. #Logs .. " 条"
-            lines[#lines + 1] = "模型: " .. State.model .. " | 思考: " .. State.effort .. " | max_tokens: " .. tostring(State.maxTokens)
-            lines[#lines + 1] = "余额: " .. State.balance
-            lines[#lines + 1] = "角色卡: " .. (#trim(State.card) > 0 and (#trim(State.card) .. " 字") or "空")
-            lines[#lines + 1] = "技能: " .. #State.skills .. " 个" .. (State.skillsOn and "" or "（已关闭）")
-            lines[#lines + 1] = "工具: " .. (State.toolsOn and "开" or "关")
-            local stText = table.concat(lines, "\n")
-            if stText ~= LastStatusText then
-                LastStatusText = stText
-                StatusPara:SetDesc(stText)
-            end
-            local tail = {}
-            for i = math.max(1, #Logs - 19), #Logs do
-                tail[#tail + 1] = Logs[i]
-            end
-            local lgText = #tail > 0 and table.concat(tail, "\n") or "(暂无日志)"
-            if lgText ~= LastLogText then
-                LastLogText = lgText
-                LogPara:SetDesc(lgText)
-            end
-            local hd = string.format("在线 %d · %s · %s", #list, State.model, State.effort)
-            if UI.header and UI.header.Text ~= hd then
-                UI.header.Text = hd
-            end
-        end)
-    end
-end)
-
-task.spawn(function()
-    while true do
-        task.wait(15)
+    while task.wait(15) do
         pcall(scanRemotes)
     end
 end)
