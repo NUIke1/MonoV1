@@ -599,12 +599,22 @@ rows.CanvasSize = UDim2.fromOffset(0, 0)
 rows.AutomaticCanvasSize = Enum.AutomaticSize.Y
 rows.ScrollingEnabled = true
 rows.ClipsDescendants = true
+rows.ScrollingDirection = Enum.ScrollingDirection.Y
+rows.ElasticBehavior = Enum.ElasticBehavior.Never
+rows.ScrollBarThickness = 3
 rows.Parent = Content
 
 local rowsLayout = Instance.new("UIListLayout")
 rowsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 rowsLayout.Padding = UDim.new(0, 4)
 rowsLayout.Parent = rows
+
+local rowsPad = Instance.new("UIPadding")
+rowsPad.PaddingBottom = UDim.new(0, 44)
+rowsPad.PaddingTop = UDim.new(0, 4)
+rowsPad.PaddingLeft = UDim.new(0, 4)
+rowsPad.PaddingRight = UDim.new(0, 4)
+rowsPad.Parent = rows
 
 -- ==================== 左下角账户信息 ====================
 local ProfileFrame = Instance.new("Frame")
@@ -1684,7 +1694,7 @@ makeCfgButton("修改名称", -40, function()
 end)
 
 
-CfgPanel.Parent = tabPanes["set"] or NavSide
+CfgPanel.Parent = Root
 
 
 local cfgHint = Instance.new("TextLabel")
@@ -1699,13 +1709,13 @@ cfgHint.Font = UI_FONT
 cfgHint.TextXAlignment = Enum.TextXAlignment.Left
 cfgHint.Parent = CfgPanel
 
-CfgPanel.Name = "CfgPanelInSet"
+CfgPanel.Name = "CfgPanelHidden"
 CfgPanel.Position = UDim2.fromOffset(0, 0)
 CfgPanel.AnchorPoint = Vector2.new(0, 0)
-CfgPanel.Size = UDim2.new(1, 0, 1, 0)
+CfgPanel.Size = UDim2.fromOffset(1, 1)
 CfgPanel.BackgroundTransparency = 1
 CfgPanel.Active = false
-CfgPanel.Visible = true
+CfgPanel.Visible = false
 CfgPanel.ClipsDescendants = true
 CfgPanel.ZIndex = 1
 do
@@ -1729,22 +1739,21 @@ end
 local function updateLayout()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800, 450)
-    local portrait = vp.Y > vp.X
-    local w, h
-    if portrait then
-        w = math.clamp(vp.X * 0.80, 280, 400)
-        h = math.clamp(vp.Y * 0.50, 260, 420)
-    else
-        w = math.clamp(vp.X * 0.45, 340, 480)
-        h = math.clamp(vp.Y * 0.60, 260, 420)
-    end
+
+    -- 右侧主内容区占满剩余：左右各留 12，上下各留 16；左侧让出 NAV_W + 间距
+    local gap = 10
+    local pad = 12
+    local w = math.max(vp.X - (NAV_W + gap) - pad * 2, 280)
+    local h = math.max(vp.Y - 32, 240)
+
     Main.Size = UDim2.fromOffset(w, h)
     Main.Position = UDim2.new(0.5, 0, 0.5, 0)
+    Main.AnchorPoint = Vector2.new(0.5, 0.5)
     updateSideControls()
 
     -- 左侧独立导航栏：固定宽，高与 Main 对齐，贴在 Main 左边
     NavSide.Size = UDim2.new(0, NAV_W, 0, h)
-    NavSide.Position = UDim2.new(0.5, -(w / 2) - NAV_W - 10, 0.5, 0)
+    NavSide.Position = UDim2.new(0, (vp.X - w) / 2 - NAV_W - gap, 0.5, 0)
 
     TopInfoLayer.Position = UDim2.new(0.5, 0, 0.5, -h / 2 - 28)
 end
