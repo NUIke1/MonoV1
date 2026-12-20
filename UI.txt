@@ -590,7 +590,7 @@ Content.Parent = MainContent
 
 local rows = Instance.new("ScrollingFrame")
 rows.Position = UDim2.fromOffset(0, 0)
-rows.Size = UDim2.fromScale(1, 1)
+rows.Size = UDim2.new(1, 0, 1, -60)
 rows.BackgroundTransparency = 1
 rows.BorderSizePixel = 0
 rows.ScrollBarThickness = 2
@@ -682,7 +682,7 @@ FuncStack.Size = UDim2.fromOffset(280, FUNC_ITEM_H)
 FuncStack.BackgroundTransparency = 1
 FuncStack.BorderSizePixel = 0
 FuncStack.Visible = true
-FuncStack.ZIndex = 300
+FuncStack.ZIndex = 500
 FuncStack.Parent = Root
 
 local funcItems = {}
@@ -827,7 +827,7 @@ local function makeQuickButton(key, name, cat, ex)
     btn.Font = UI_FONT
     btn.AutoButtonColor = false
     btn.TextTransparency = 0
-    btn.ZIndex = 250
+    btn.ZIndex = 400
     btn.Parent = Root
     addCorner(btn, 15)
 
@@ -973,11 +973,11 @@ end
 
 -- ==================== 顶部四个独立信息框 ====================
 local TopInfoLayer = Instance.new("Frame")
-TopInfoLayer.AnchorPoint = Vector2.new(0.5, 0.5)
+TopInfoLayer.AnchorPoint = Vector2.new(0.5, 0)
 TopInfoLayer.Size = UDim2.fromOffset(340, 28)
 TopInfoLayer.BackgroundTransparency = 1
 TopInfoLayer.Visible = false
-TopInfoLayer.ZIndex = 40
+TopInfoLayer.ZIndex = 60
 TopInfoLayer.Parent = Root
 
 local function makeTopPill(text, x, width, radius)
@@ -992,7 +992,7 @@ local function makeTopPill(text, x, width, radius)
     p.TextSize = 12
     p.Font = UI_FONT
     p.AutoButtonColor = false
-    p.ZIndex = 41
+    p.ZIndex = 61
     p.Parent = TopInfoLayer
     addCorner(p, radius)
     makeAnimatedStroke(p, 1.5)
@@ -1736,26 +1736,30 @@ local function updateSideControls()
     MinusCircle.Position = UDim2.fromOffset(0, h - 30)
 end
 
+local SAFE_PAD = 14
+local TOP_BAR_H = 40
+local MAX_W, MAX_H = 1100, 720
+
 local function updateLayout()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800, 450)
 
-    -- 右侧主内容区占满剩余：左右各留 12，上下各留 16；左侧让出 NAV_W + 间距
+    -- 左栏固定宽，右侧主内容区 = 剩余空间（flex:1 语义），限最大宽高
     local gap = 10
-    local pad = 12
-    local w = math.max(vp.X - (NAV_W + gap) - pad * 2, 280)
-    local h = math.max(vp.Y - 32, 240)
+    local availW = vp.X - SAFE_PAD * 2 - NAV_W - gap
+    local availH = vp.Y - SAFE_PAD * 2 - TOP_BAR_H
+    local w = math.clamp(availW, 280, MAX_W)
+    local h = math.clamp(availH, 220, MAX_H)
 
     Main.Size = UDim2.fromOffset(w, h)
-    Main.Position = UDim2.new(0.5, 0, 0.5, 0)
-    Main.AnchorPoint = Vector2.new(0.5, 0.5)
+    Main.AnchorPoint = Vector2.new(0, 0.5)
+    Main.Position = UDim2.new(0, SAFE_PAD + NAV_W + gap, 0.5, 0)
     updateSideControls()
 
-    -- 左侧独立导航栏：固定宽，高与 Main 对齐，贴在 Main 左边
     NavSide.Size = UDim2.new(0, NAV_W, 0, h)
-    NavSide.Position = UDim2.new(0, (vp.X - w) / 2 - NAV_W - gap, 0.5, 0)
+    NavSide.Position = UDim2.new(0, SAFE_PAD, 0.5, 0)
 
-    TopInfoLayer.Position = UDim2.new(0.5, 0, 0.5, -h / 2 - 28)
+    TopInfoLayer.Position = UDim2.new(0.5, 0, 0, SAFE_PAD)
 end
 updateLayout()
 
