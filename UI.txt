@@ -533,7 +533,7 @@ BrandLabel.Font = NOTIFY_FONT
 BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
 BrandLabel.Parent = MainContent
 
-local NAV_W = 168
+local NAV_W = 200
 local NAV_ITEM_H = 30
 local NAV_GAP = 4
 
@@ -1163,7 +1163,7 @@ ColorPanel.BorderSizePixel = 0
 ColorPanel.ClipsDescendants = true
 ColorPanel.Active = true
 ColorPanel.Visible = false
-ColorPanel.ZIndex = 340
+ColorPanel.ZIndex = 620
 addCorner(ColorPanel, 14)
 makeAnimatedStroke(ColorPanel, 1.5)
 
@@ -1739,28 +1739,50 @@ end
 local SAFE_PAD = 14
 local TOP_BAR_H = 40
 local MAX_W, MAX_H = 1100, 720
+local W_PCT, H_PCT = 0.80, 0.70
+
+-- 窗口缩放系数（1 = 默认 80%/70%，0.55 = 缩到 55%）
+local UI_SCALE = 1.0
+local SCALE_STEPS = { 1.0, 0.80, 0.65, 0.55 }
+local scaleIndex = 1
 
 local function updateLayout()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800, 450)
 
-    -- 左栏固定宽，右侧主内容区 = 剩余空间（flex:1 语义），限最大宽高
     local gap = 10
-    local availW = vp.X - SAFE_PAD * 2 - NAV_W - gap
-    local availH = vp.Y - SAFE_PAD * 2 - TOP_BAR_H
-    local w = math.clamp(availW, 280, MAX_W)
-    local h = math.clamp(availH, 220, MAX_H)
+    -- 主窗口：不超过视口 80% 宽 / 70% 高，也不超过硬上限；最少 280x200
+    local w = math.clamp(math.min(vp.X * W_PCT, MAX_W) * UI_SCALE, 280, vp.X - SAFE_PAD * 2 - NAV_W - gap)
+    local h = math.clamp(math.min(vp.Y * H_PCT, MAX_H) * UI_SCALE, 200, vp.Y - SAFE_PAD * 2 - TOP_BAR_H)
 
+    -- 主窗口贴屏幕左侧（左栏之后），并在垂直方向居中
     Main.Size = UDim2.fromOffset(w, h)
     Main.AnchorPoint = Vector2.new(0, 0.5)
-    Main.Position = UDim2.new(0, SAFE_PAD + NAV_W + gap, 0.5, 0)
+    Main.Position = UDim2.new(0, SAFE_PAD + NAV_W + gap, 0.5, TOP_BAR_H / 2)
     updateSideControls()
 
     NavSide.Size = UDim2.new(0, NAV_W, 0, h)
-    NavSide.Position = UDim2.new(0, SAFE_PAD, 0.5, 0)
+    NavSide.Position = UDim2.new(0, SAFE_PAD, 0.5, TOP_BAR_H / 2)
 
+    -- 顶栏贴屏幕上沿，z-index 高于 Main
     TopInfoLayer.Position = UDim2.new(0.5, 0, 0, SAFE_PAD)
 end
+local function setUIScale(v)
+    UI_SCALE = math.clamp(v, 0.55, 1.0)
+    updateLayout()
+end
+
+local function cycleUIScale()
+    scaleIndex = scaleIndex % #SCALE_STEPS + 1
+    setUIScale(SCALE_STEPS[scaleIndex])
+end
+
+pcall(function()
+    local g = (getgenv and getgenv()) or _G
+    g.MonoSetUIScale = setUIScale
+    g.MonoCycleUIScale = cycleUIScale
+end)
+
 updateLayout()
 
 if workspace.CurrentCamera then
