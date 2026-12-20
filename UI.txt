@@ -533,7 +533,7 @@ BrandLabel.Font = NOTIFY_FONT
 BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
 BrandLabel.Parent = MainContent
 
-local NAV_W = 200
+local NAV_W = 156
 local NAV_ITEM_H = 30
 local NAV_GAP = 4
 
@@ -1003,13 +1003,45 @@ local TimePill = makeTopPill("0:00", 0, 60, 10)
 local FpsPill = makeTopPill("FPS: --", 68, 70, 14)
 local PingPill = makeTopPill("Ping: --", 146, 78, 18)
 local ClearBtn = makeTopPill("清理快捷按钮", 232, 108, 12)
+local BalancePill = makeTopPill("余额: --", 348, 120, 30)
+local ToolPill = makeTopPill("工具: 0", 476, 84, 20)
+local SkillPill = makeTopPill("技能: 0", 568, 84, 28)
 
 local topPills = {
     {pill = TimePill, x = 0},
     {pill = FpsPill, x = 68},
     {pill = PingPill, x = 146},
     {pill = ClearBtn, x = 232},
+    {pill = BalancePill, x = 348},
+    {pill = ToolPill, x = 476},
+    {pill = SkillPill, x = 568},
 }
+
+-- AI 状态来源：从执行器全局表读（脚本侧可写 MonoAIStatus = {balance=..., tools=..., skills=...}）
+local function aiStatus()
+    local g = (getgenv and getgenv()) or _G
+    local st = type(g.MonoAIStatus) == "table" and g.MonoAIStatus or {}
+    local bal = st.balance
+    if type(bal) ~= "string" or bal == "" then bal = "没有 Key" end
+    local tools = tonumber(st.tools) or 0
+    local skills = tonumber(st.skills) or 0
+    return bal, tools, skills
+end
+
+connect(RunService.RenderStepped, function()
+    local bal, tools, skills = aiStatus()
+    BalancePill.Text = "余额: " .. tostring(bal)
+    ToolPill.Text = "工具: " .. tostring(tools)
+    SkillPill.Text = "技能: " .. tostring(skills)
+end)
+
+connect(RunService.RenderStepped, function()
+    local bal, tools, skills = aiStatus()
+    CollapsedText.Text = string.format("DB UI | %s FPS | %s ms | 余额: %s | 工具: %d | 技能: %d",
+        tostring(FpsLabel and FpsLabel.Text or "--"),
+        tostring(PingLabel and PingLabel.Text or "--"),
+        tostring(bal), tools, skills)
+end)
 
 task.spawn(function()
     while task.wait(1) do
@@ -1694,7 +1726,7 @@ makeCfgButton("修改名称", -40, function()
 end)
 
 
-CfgPanel.Parent = Root
+CfgPanel.Parent = tabPanes["set"] or Root
 
 
 local cfgHint = Instance.new("TextLabel")
@@ -1709,13 +1741,13 @@ cfgHint.Font = UI_FONT
 cfgHint.TextXAlignment = Enum.TextXAlignment.Left
 cfgHint.Parent = CfgPanel
 
-CfgPanel.Name = "CfgPanelHidden"
+CfgPanel.Name = "CfgPanelInSet"
 CfgPanel.Position = UDim2.fromOffset(0, 0)
 CfgPanel.AnchorPoint = Vector2.new(0, 0)
-CfgPanel.Size = UDim2.fromOffset(1, 1)
+CfgPanel.Size = UDim2.new(1, 0, 1, 0)
 CfgPanel.BackgroundTransparency = 1
 CfgPanel.Active = false
-CfgPanel.Visible = false
+CfgPanel.Visible = true
 CfgPanel.ClipsDescendants = true
 CfgPanel.ZIndex = 1
 do
@@ -1745,6 +1777,134 @@ local W_PCT, H_PCT = 0.80, 0.70
 local UI_SCALE = 1.0
 local SCALE_STEPS = { 1.0, 0.80, 0.65, 0.55 }
 local scaleIndex = 1
+local UIS = { collapsed = false }
+
+-- ========== 右侧竖向缩放控制条 + 缩小态胶囊状态栏 + AI 状态 ==========
+local COLLAPSED_W = 380
+SC = SC or {}
+UIW = UIW or {}
+
+SC = SC or {}
+SC.ScaleBar = Instance.new("Frame")
+SC.ScaleBar.Name = "ScaleBar"
+SC.ScaleBar.AnchorPoint = Vector2.new(0, 0.5)
+SC.ScaleBar.Size = UDim2.fromOffset(34, 160)
+SC.ScaleBar.BackgroundColor3 = C.panel
+SC.ScaleBar.BackgroundTransparency = 0.35
+SC.ScaleBar.BorderSizePixel = 0
+SC.ScaleBar.ClipsDescendants = true
+SC.ScaleBar.Visible = false
+SC.ScaleBar.ZIndex = 20
+SC.ScaleBar.Parent = Root
+addCorner(SC.ScaleBar, 17)
+makeAnimatedStroke(SC.ScaleBar, 1.5)
+
+SC.BtnOut = Instance.new("TextButton")
+SC.BtnOut.Name = "ScaleOut"
+SC.BtnOut.AnchorPoint = Vector2.new(0.5, 0)
+SC.BtnOut.Position = UDim2.new(0.5, 0, 0, 0)
+SC.BtnOut.Size = UDim2.new(1, 0, 0.5, -2)
+SC.BtnOut.BackgroundTransparency = 1
+SC.BtnOut.BorderSizePixel = 0
+SC.BtnOut.Text = "−"
+SC.BtnOut.TextColor3 = C.text
+SC.BtnOut.TextSize = 22
+SC.BtnOut.Font = Enum.Font.GothamBold
+SC.BtnOut.AutoButtonColor = false
+SC.BtnOut.ZIndex = 21
+SC.BtnOut.Parent = SC.ScaleBar
+
+SC.BtnIn = Instance.new("TextButton")
+SC.BtnIn.Name = "ScaleIn"
+SC.BtnIn.AnchorPoint = Vector2.new(0.5, 0)
+SC.BtnIn.Position = UDim2.new(0.5, 0, 0.5, 2)
+SC.BtnIn.Size = UDim2.new(1, 0, 0.5, -2)
+SC.BtnIn.BackgroundTransparency = 1
+SC.BtnIn.BorderSizePixel = 0
+SC.BtnIn.Text = "+"
+SC.BtnIn.TextColor3 = C.text
+SC.BtnIn.TextSize = 22
+SC.BtnIn.Font = Enum.Font.GothamBold
+SC.BtnIn.AutoButtonColor = false
+SC.BtnIn.ZIndex = 21
+SC.BtnIn.Parent = SC.ScaleBar
+
+-- 中间分隔线
+SC.ScaleDiv = Instance.new("Frame")
+SC.ScaleDiv.AnchorPoint = Vector2.new(0.5, 0.5)
+SC.ScaleDiv.Position = UDim2.new(0.5, 0, 0.5, 0)
+SC.ScaleDiv.Size = UDim2.new(0.6, 0, 0, 1)
+SC.ScaleDiv.BackgroundColor3 = C.divider
+SC.ScaleDiv.BorderSizePixel = 0
+SC.ScaleDiv.ZIndex = 22
+SC.ScaleDiv.Parent = SC.ScaleBar
+
+-- ========== 缩小态：顶部胶囊状态栏 ==========
+SC.CollapsedBar = Instance.new("TextButton")
+SC.CollapsedBar.Name = "CollapsedBar"
+SC.CollapsedBar.AnchorPoint = Vector2.new(0.5, 0)
+SC.CollapsedBar.Position = UDim2.new(0.5, 0, 0, SAFE_PAD)
+SC.CollapsedBar.Size = UDim2.fromOffset(COLLAPSED_W, 44)
+SC.CollapsedBar.BackgroundColor3 = C.panel
+SC.CollapsedBar.BackgroundTransparency = 0.35
+SC.CollapsedBar.BorderSizePixel = 0
+SC.CollapsedBar.Text = ""
+SC.CollapsedBar.AutoButtonColor = false
+SC.CollapsedBar.Visible = false
+SC.CollapsedBar.ZIndex = 70
+SC.CollapsedBar.Parent = Root
+addCorner(SC.CollapsedBar, 22)
+makeAnimatedStroke(SC.CollapsedBar, 1.5)
+
+SC.CollapsedText = Instance.new("TextLabel")
+SC.CollapsedText.Name = "CollapsedText"
+SC.CollapsedText.Size = UDim2.new(1, -28, 1, 0)
+SC.CollapsedText.Position = UDim2.fromOffset(14, 0)
+SC.CollapsedText.BackgroundTransparency = 1
+SC.CollapsedText.Text = "DB UI | 60 FPS | 920 ms"
+SC.CollapsedText.TextColor3 = C.text
+SC.CollapsedText.TextSize = 12
+SC.CollapsedText.Font = UI_FONT
+SC.CollapsedText.TextXAlignment = Enum.TextXAlignment.Left
+SC.CollapsedText.TextTruncate = Enum.TextTruncate.AtEnd
+SC.CollapsedText.ZIndex = 71
+SC.CollapsedText.Parent = SC.CollapsedBar
+
+SC.CollapsedBar.Activated:Connect(function()
+    expandUI()
+end)
+
+-- 缩放按钮绑定
+SC.BtnOut.MouseButton1Click:Connect(function()
+    if UIS.collapsed then return end
+    if UI_SCALE <= 0.5501 then
+        collapseUI()
+    else
+        zoomOut()
+    end
+end)
+SC.BtnOut.Activated:Connect(function()
+    if UIS.collapsed then return end
+    if UI_SCALE <= 0.5501 then
+        collapseUI()
+    else
+        zoomOut()
+    end
+end)
+SC.BtnIn.MouseButton1Click:Connect(function()
+    if UIS.collapsed then
+        expandUI()
+    else
+        zoomIn()
+    end
+end)
+SC.BtnIn.Activated:Connect(function()
+    if UIS.collapsed then
+        expandUI()
+    else
+        zoomIn()
+    end
+end)
 
 local function updateLayout()
     local cam = workspace.CurrentCamera
@@ -1756,6 +1916,22 @@ local function updateLayout()
     local h = math.clamp(math.min(vp.Y * H_PCT, MAX_H) * UI_SCALE, 200, vp.Y - SAFE_PAD * 2 - TOP_BAR_H)
 
     -- 主窗口贴屏幕左侧（左栏之后），并在垂直方向居中
+    if UIS.collapsed then
+        -- 缩小态：只显示顶部胶囊状态栏
+        COLLAPSED_W = math.clamp(vp.X * 0.72, 340, 720)
+        Main.Size = UDim2.fromOffset(COLLAPSED_W, 44)
+        Main.AnchorPoint = Vector2.new(0.5, 0)
+        Main.Position = UDim2.new(0.5, 0, 0, SAFE_PAD)
+        NavSide.Visible = false
+        SC.CollapsedBar.Visible = true
+        updateSideControls()
+        TopInfoLayer.Position = UDim2.new(0.5, 0, 0, SAFE_PAD + 52)
+        return
+    end
+
+    SC.CollapsedBar.Visible = false
+    NavSide.Visible = true
+
     Main.Size = UDim2.fromOffset(w, h)
     Main.AnchorPoint = Vector2.new(0, 0.5)
     Main.Position = UDim2.new(0, SAFE_PAD + NAV_W + gap, 0.5, TOP_BAR_H / 2)
@@ -1764,11 +1940,36 @@ local function updateLayout()
     NavSide.Size = UDim2.new(0, NAV_W, 0, h)
     NavSide.Position = UDim2.new(0, SAFE_PAD, 0.5, TOP_BAR_H / 2)
 
+    -- 右侧竖向缩放控制条（宽 34，高 = 主内容区高的一半，上=缩小 下=放大）
+    SC.ScaleBar.Visible = true
+    SC.ScaleBar.Size = UDim2.fromOffset(34, math.max(80, h * 0.5))
+    SC.ScaleBar.Position = UDim2.new(0, SAFE_PAD + NAV_W + gap + w + 8, 0.5, TOP_BAR_H / 2)
+
     -- 顶栏贴屏幕上沿，z-index 高于 Main
     TopInfoLayer.Position = UDim2.new(0.5, 0, 0, SAFE_PAD)
 end
 local function setUIScale(v)
     UI_SCALE = math.clamp(v, 0.55, 1.0)
+    updateLayout()
+end
+
+local function collapseUI()
+    UIS.collapsed = true
+    updateLayout()
+end
+
+local function expandUI()
+    UIS.collapsed = false
+    updateLayout()
+end
+
+local function zoomIn()
+    UI_SCALE = math.clamp(UI_SCALE + 0.1, 0.55, 1.0)
+    updateLayout()
+end
+
+local function zoomOut()
+    UI_SCALE = math.clamp(UI_SCALE - 0.1, 0.55, 1.0)
     updateLayout()
 end
 
